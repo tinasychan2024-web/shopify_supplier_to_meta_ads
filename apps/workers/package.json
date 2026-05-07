@@ -1,0 +1,38 @@
+{
+  "name": "@ssa/workers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "lint": "eslint \"src/**/*.ts\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist .turbo *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@ssa/config": "workspace:*",
+    "@ssa/connector-aliexpress": "workspace:*",
+    "@ssa/connector-autods": "workspace:*",
+    "@ssa/connector-cj": "workspace:*",
+    "@ssa/connector-mock": "workspace:*",
+    "@ssa/connector-spocket": "workspace:*",
+    "@ssa/connector-zendrop": "workspace:*",
+    "@ssa/connectors-core": "workspace:*",
+    "@ssa/db": "workspace:*",
+    "@ssa/domain": "workspace:*",
+    "@ssa/meta-ads": "workspace:*",
+    "@ssa/meta-graph": "workspace:*",
+    "@ssa/meta-publish-facebook": "workspace:*",
+    "@ssa/meta-publish-instagram": "workspace:*",
+    "@ssa/observability": "workspace:*",
+    "@ssa/queue": "workspace:*",
+    "@ssa/shopify": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

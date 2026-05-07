@@ -1,0 +1,272 @@
+# Phase 5 Developer Spec for Claude Code
+
+## Purpose
+
+Phase 5 upgrades the operational beta into a serious pre-release SaaS foundation.
+
+By the end of this phase, the app must be able to:
+- create controlled Meta ad jobs from imported and publish-ready products
+- manage ad templates
+- create campaign, ad set, and ad objects in the correct hierarchy
+- keep all ads paused by default unless explicitly approved
+- support approval workflow and auditability
+- surface environment readiness and operator safety checks
+- provide UI for ad creation, template management, approvals, and environment checks
+
+This phase is about safe commercialization readiness, not advanced optimization.
+
+## Context
+
+Assume Phase 4 already exists with:
+- supplier product search
+- Shopify import flow
+- job system
+- Facebook publishing
+- Instagram publishing
+- publish results and attempts
+- inventory alerts
+- settings and connection health basics
+
+Do not rebuild previous phases.
+Extend them.
+
+## Product Goal
+
+A merchant or operator should be able to:
+1. choose an imported Shopify-linked product
+2. choose or create an ad template
+3. generate an ad job in a safe paused state
+4. review approval status and audit history
+5. inspect campaign, ad set, and ad creation outcomes
+6. verify environment readiness before real launch
+
+## In Scope
+
+### Meta ads workflow
+- ad template management
+- controlled Meta ad creation flow
+- campaign creation
+- ad set creation
+- ad creation or ad draft persistence
+- paused-by-default safety behavior
+- result persistence with external IDs
+- retryable ad jobs
+
+### Operator workflow
+- approval queue
+- approval/reject actions
+- audit trail viewer
+- environment checks
+- stronger connection/config validation
+
+### Admin UI
+- Ads Center
+- Ad Template Manager
+- Approval Queue
+- Environment Checks
+- Audit Trail viewer
+
+## Out of Scope
+
+- advanced bid optimization
+- automated budget reallocation
+- performance analytics dashboard
+- recommendation engine for ads
+- AI video creative generation
+- billing/subscription system
+- full order routing and fulfillment
+- advanced multi-account agency mode
+- auto-launching live ads without approval
+
+## Architecture Rules
+
+- Keep all Meta ads logic in dedicated service/adapters.
+- Keep Meta object hierarchy explicit in code and schema.
+- Do not collapse campaign/ad set/ad logic into one opaque helper.
+- Keep paused-by-default enforcement in backend domain logic, not only in UI.
+- Preserve job state transitions and attempt history.
+- Persist approval decisions and actor identity.
+- Keep UI controllers thin and use service layer orchestration.
+- Do not mix environment validation logic with ad execution logic.
+
+## Meta Marketing API Model
+
+The code must reflect the standard Meta ads hierarchy:
+1. Campaign
+2. Ad Set
+3. Ad Creative or creative input
+4. Ad
+
+This hierarchy must be visible in:
+- service design
+- DTOs
+- DB schema
+- job steps
+- audit logs
+
+Creation should happen in order:
+- create campaign
+- create ad set
+- create creative or creative payload
+- create ad
+
+If a later step fails, persist the successful earlier IDs instead of hiding partial completion.
+
+## Required Domain Model Additions
+
+Extend Prisma schema with the following models or equivalents.
+
+### AdTemplate
+Represents a reusable ad configuration preset.
+
+Fields:
+- id
+- shopId
+- name
+- description
+- objective
+- targetCountry
+- dailyBudgetMinor
+- currency
+- defaultStatus            // paused by default
+- placementsJson
+- targetingJson
+- creativeRulesJson
+- isActive
+- createdAt
+- updatedAt
+
+### AdCreativeDraft
+Represents normalized creative data for an ad before or during creation.
+
+Fields:
+- id
+- shopId
+- productMappingId
+- title
+- primaryText
+- headline
+- description
+- imageUrl
+- destinationUrl
+- callToAction
+- rawPayloadJson
+- createdAt
+- updatedAt
+
+### AdJob
+Represents a queued request to create Meta ad objects.
+
+Fields:
+- id
+- shopId
+- productMappingId
+- adTemplateId
+- status                   // queued | processing | paused | created | failed | timeout
+- payloadJson
+- retryCount
+- maxRetries
+- errorMessage
+- createdAt
+- updatedAt
+
+### AdAttempt
+Represents a single execution attempt of an ad job.
+
+Fields:
+- id
+- adJobId
+- attemptNumber
+- status
+- requestJson
+- responseJson
+- errorCode
+- errorMessage
+- startedAt
+- finishedAt
+
+### AdResult
+Represents external Meta object creation result.
+
+Fields:
+- id
+- adJobId
+- shopId
+- campaignId
+- adSetId
+- adCreativeId             // nullable if creative is embedded or draft-only
+- adId
+- status                   // paused | created | failed | partial
+- errorCode
+- errorMessage
+- rawResponseJson
+- createdAt
+- updatedAt
+
+### ApprovalRequest
+Represents gated approval before sensitive actions.
+
+Fields:
+- id
+- shopId
+- entityType               // ad_job | template | publish_job | other future use
+- entityId
+- status                   // pending | approved | rejected
+- requestedByUserId
+- approvedByUserId
+- rejectedByUserId
+- reason
+- createdAt
+- decidedAt
+
+### EnvironmentCheck
+Represents readiness checks for an environment.
+
+Fields:
+- id
+- shopId
+- environment              // local | staging | production
+- provider                 // shopify | meta | supplier | database | queue
+- status                   // healthy | warning | error
+- summary
+- detailsJson
+- checkedAt
+
+## Existing Model Expansion
+
+### AuditLog
+Ensure ad-related actions are recorded:
+- template created/updated
+- ad job created
+- approval requested
+- approval granted/rejected
+- campaign created
+- ad set created
+- ad created
+- retry requested
+- environment check run
+
+### JobEvent
+Ensure ad job step events can be recorded, including:
+- ad_job_created
+- approval_pending
+- approval_granted
+- campaign_created
+- adset_created
+- ad_created
+- partial_failure
+- ad_job_failed
+- ad_job_retried
+
+## Backend APIs
+
+Implement or extend the following APIs.
+
+### Ad Templates
+- POST `/api/ads/meta/templates`
+- GET `/api/ads/meta/templates`
+- GET `/api/ads/meta/templates/:id`
+- PUT `/api/ads/meta/templates/:id`
+- DELETE `/api/ads/meta/templates/:id`
+
+### Ad 

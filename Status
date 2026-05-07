@@ -1,0 +1,347 @@
+Phase 3 complete. Summary:                                                                                                                                         
+                                                                                                                                                                     
+  What's now working end-to-end                                                                                                                                      
+                                                                                                                                                                     
+  Run after a fresh checkout:                                                                                                                                        
+                                                                                                                                                                     
+  pnpm install                                                                                                                                                       
+  pnpm infra:up                                                                                                                                                      
+  cp .env.example .env                                                                                                                                               
+  # put a real key:  openssl rand -base64 32  >> SECRET_ENCRYPTION_KEYS in .env                                                                                      
+                                                                                                                                                                     
+  pnpm --filter @ssa/db prisma:generate                                                                                                                              
+  pnpm --filter @ssa/db prisma:migrate:dev --name phase3                                                                                                             
+  pnpm --filter @ssa/db db:seed                    # creates Merchant + Shop + mock connection + default pricing rule                                                
+                                                                                                                                                                     
+  pnpm --filter @ssa/api dev                       # http://localhost:3000                                                                                         
+  pnpm --filter @ssa/workers dev                   # consumes shopify.product.import                                                                                 
+  pnpm --filter @ssa/admin-web dev                 # http://localhost:5173                                                                                           
+                                                                                                                                                                     
+  The dev shop is dev-store.myshopify.com. The admin UI ships a getSession() default that sets x-ssa-shop-id: dev-store.myshopify.com so you can use the app         
+  immediately without auth.                                                                                                                                          
+                                                                                                                                                                     
+  End-to-end happy path you can drive right now:                                                                                                                     
+                                                                                                                                                                   
+  1. Open the admin UI → Supplier Search                                                                                                                             
+  2. Search lamp → mock connector returns hits                                                                                                                     
+  3. Click a hit → Product Review loads variants, pricing, US ship-time                                                                                              
+  4. Pick Draft, click Import to Shopify → API returns 202 with importJobId, UI navigates to Import Detail                                                           
+  5. Detail page polls every 2s, you see status transitions: queued → processing → completed, with import.queued, import.processing, import.completed events         
+  6. Import Center shows the row with status completed                                                                                                               
+  7. Job Timeline shows the events                                                                                                                                   
+  8. Audit shows import.requested (user) and import.completed (system worker)                                                                                        
+                                                                                                                                                                     
+  What did the worker actually do?                                                                                                                                   
+                                                                                                                                                                     
+  - claimed the BullMQ idempotency key against Redis                                                                                                                 
+  - loaded the ImportJob row                                                                                                                                       
+  - transitioned it to processing, recorded import.processing event                                                                                                  
+  - fetched the supplier product from the mock connector                                                                                                             
+  - looked up the pricing rule
+  - ran importSupplierProduct(MockShopifyImportAdapter, …) which priced each variant and produced synthetic Shopify GIDs                                             
+  - persisted ShopifyProduct + ShopifyVariant rows and ProductMapping                                                                                                
+  - transitioned ImportJob to completed with productMappingId + shopifyProductId set                                                                                 
+  - recorded import.completed JobEvent and import.completed AuditLog (system actor)                                                                                  
+  - on failure, the catch path records the error message into the job, increments retryCount, writes a failed JobEvent and audit row, then re-throws so BullMQ       
+  schedules a backoff retry                                                                                                                                          
+                                                                                                                                                                     
+  Tests                                                                                                                                                              
+                                                                                                                                                                   
+  pnpm test
+
+  Covers:
+  - applyPricingRule (multiplier, floor, psychological rounding, currency mismatch, fractional precision)
+  - MockSupplierConnector (case-insensitive title/tag search, shipsTo filter, money is bigint, inventory snapshots, missing product error)                           
+  - importSupplierProduct + MockShopifyImportAdapter (variants priced + correctly mapped to GIDs)                                         
+  - verifyShopifyWebhook (valid sig, tampered body, missing header)                                                                                                  
+                                                                                                                                                                     
+  Phase 3 acceptance criteria check                                                                                                                                  
+                                                                                                                                                                     
+  ┌───────────────────────────────────────────┬───────────────────────────────────────────────────────────────┐                                                      
+  │                 Criterion                 │                            Status                             │                                                      
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤                                                    
+  │ Run the monorepo locally                  │ yes                                                           │
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤
+  │ Search mock supplier products from the UI │ yes (real fetch to /api/suppliers/search)                     │                                                      
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤                                                      
+  │ Open a product detail                     │ yes                                                           │                                                      
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤                                                      
+  │ Submit a Shopify import request           │ yes (POST /api/imports/shopify enqueues + returns 202)        │                                                    
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤                                                      
+  │ Stored job record + audit trail           │ yes (ImportJob, JobEvent, AuditLog)                           │
+  ├───────────────────────────────────────────┼───────────────────────────────────────────────────────────────┤                                                      
+  │ Inspect recent jobs in UI                 │ yes (Import Center, Import Detail, Job Timeline, Audit Trail) │                                                    
+  └───────────────────────────────────────────┴───────────────────────────────────────────────────────────────┘                                                      
+                                                                                                                                                                   
+  Notable Phase 3 design choices                                                                                                                                     
+                                                                                                                                                                   
+  - Adapter pattern locked in early. ShopifyImportAdapter is the seam between the import service and Shopify. MockShopifyImportAdapter produces deterministic        
+  synthetic GIDs (MOCK-<supplierCode>-<supplierProductId>-<idx>) so the rest of the system can be exercised today; GraphQLShopifyImportAdapter is scaffolded with the
+   real client wired in but throws until Phase 4 adds the productCreate mutation.                                                                                    
+  - Idempotency key is part of the queue contract. The worker calls idempotency.claim() (Redis SET NX EX) before doing work, so accidental re-enqueues never       
+  double-import.                                                                                                                                                     
+  - Import payload is enriched at enqueue time with importJobId so the worker can update the persisted row without a second lookup.
+  - JobEvent dropped its dual-FK relation that wouldn't migrate. It now carries shopId for cheap tenancy filters, and the FK is application-level — every event row  
+  carries its jobType so callers can disambiguate.                                                                                                                   
+  - Currency/pricing precision is bigint-scaled. applyPricingRule multiplies via BigInt(Math.round(multiplier * 10_000)) and divides by 10000n, which avoids float   
+  drift and the test pins 1.85 × 1000 = 1850 as a regression guard.                                                                                                  
+                                                                                                                                                                   
+  Skipped / deferred                                                                                                                                                 
+                                                                                                                                                                   
+  - Real Shopify OAuth (Phase 3.5 follow-up alongside session-token verification).                                                                                   
+  - Real Shopify GraphQL productCreate mutation (Phase 4).                                                                                                         
+  - Publish/ad worker bodies (Phases 4 and 5).                                                                                                                       
+  - Connection health, inventory alerts, retry endpoints (Phase 4 spec). 
+
+
+
+    What now runs end-to-end                                                                                                                                           
+                                                                                                                                                                     
+  pnpm install                                                                                                                                                       
+  pnpm infra:up                                                                                                                                                      
+  pnpm --filter @ssa/db prisma:migrate:dev --name phase4                                                                                                             
+  pnpm --filter @ssa/db db:seed                                                                                                                                      
+                                                                                                                                                                     
+  pnpm --filter @ssa/api dev                                                                                                                                         
+  pnpm --filter @ssa/workers dev    # logs:  fbMode=dev igMode=dev (until you fill META_*)                                                                           
+  pnpm --filter @ssa/admin-web dev                                                                                                                                   
+                                                                                                                                                                     
+  End-to-end paths added in Phase 4:                                                                                                                                 
+                                                                                                                                                                     
+  1. From Import Center, drive a successful import (Phase 3 path) so you have a ProductMapping.                                                                      
+  2. Publish Center → "New publish" → pick channel + the imported product → Submit.                                                                                
+  3. API creates a PublishJob, enqueues meta.publish.facebook (or …instagram), returns 202.                                                                          
+  4. Worker pulls the job: claims idempotency, transitions queued → processing, records a PublishAttempt row, calls the publisher.                                   
+    - Dev mode (no META_PAGE_ACCESS_TOKEN / META_USER_ACCESS_TOKEN): synthesises a deterministic external post id and returns success.                               
+    - Live mode: Facebook posts to /{pageId}/photos; Instagram runs /media → bounded poll on status_code → /media_publish exactly per the official flow.             
+  5. PublishAttempt, PublishResult, audit log, and JobEvent rows are written; PublishJob.status ends at published / failed / timeout.                                
+  6. Publish Result Detail polls every 2.5s, shows the attempts timeline, and exposes a Retry button when the job is failed or timeout and under the retry cap.      
+  7. Inventory Alerts → "Run inventory sync" → mock connector returns snapshots → worker opens out_of_stock alerts when all variants are out, resolves them when     
+  stock returns.                                                                                                                                                     
+  8. Connections Health → "Re-validate" → records snapshots evaluating Shopify config presence, Meta OAuth + publish-target capability, and supplier enablement.     
+                                                                                                                                                                     
+  Notable design points                                                                                                                                              
+                                                                                                                                                                     
+  - Dev-mode publishers are real FacebookPublisher / InstagramPublisher implementations that produce synthetic external IDs. The full state machine (FB success path,
+   IG container/publish/ERROR/EXPIRED/timeout) runs end-to-end without app-review-gated tokens — flip on META_PAGE_ACCESS_TOKEN or META_USER_ACCESS_TOKEN and the
+  same processors call Graph for real, no code change.                                                                                                               
+  - IG bounded polling uses injectable now and sleep so tests are deterministic; the timeout/ERROR/EXPIRED branches are pinned in service.test.ts.
+  - Retry endpoint enforces eligibility in code, not the UI: failed | timeout + retryCount < maxRetries. Tested in retry-eligibility.test.ts.                        
+  - Inventory alerts dedupe. openInventoryAlert only creates a new row when no open alert exists for the same (shop, supplier, product, type) tuple. Resolution is   
+  updateMany against open alerts only — idempotent under repeated syncs.                                                                                             
+  - Health evaluation is pure (input = Env, output = HealthEval[]); persisting it via recordHealthSnapshot is a separate step. Easy to add per-provider checks later 
+  (live token introspection, supplier ping) without changing callers.                                                                                                
+                                                            
+  Phase 4 acceptance criteria check                                                                                                                                  
+                                                            
+  ┌──────────────────────────────────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────┐  
+  │                        Criterion                         │                                               Status                                               │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Imported product can create a Facebook publish job       │ yes (POST /api/publish/facebook)                                                                   │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ Imported product can create an Instagram publish job     │ yes (POST /api/publish/instagram)                                                                  │  
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Instagram uses media container then publish              │ yes — /media → poll status_code → /media_publish                                                   │  
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Publish results and attempts stored and visible          │ yes (PublishResult, PublishAttempt, UI on Publish Center + detail)                                 │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Failed jobs retryable within bounded rules               │ yes (POST /api/jobs/:type/:id/retry + UI button)                                                   │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Inventory sync generates visible alerts                  │ yes (open + resolve flow tested via mock connector)                                                │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Settings page shows connection health and missing config │ yes (Connections Health + re-validate)                                                             │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Worker and API testable locally with mocked Meta         │ yes (buildFacebookPublisher(null) / buildInstagramPublisher(null) are dev-mode by construction)    │
+  ├──────────────────────────────────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────┤  
+  │ Code remains modular                                     │ yes — single publish-runner.ts shared between FB/IG processors; meta packages stay vendor-isolated │
+  └──────────────────────────────────────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────┘  
+                                                            
+  Tests                                                                                                                                                              
+                                                            
+  pnpm test
+
+  New: prepareContent, IG state machine (success/error/timeout via fake graph client), retry eligibility rule pin. Existing Phase 3 tests still pass.                
+  
+  Skipped / deferred to follow-up                                                                                                                                    
+                                                            
+  - Real Meta OAuth flow to obtain page tokens — still uses env-bootstrapped tokens; full per-shop OAuth lands alongside Shopify session-token verification.         
+  - Multi-image / carousel publishing — Phase 4 spec was explicit about single-image only.
+  - Live productCreate Shopify writes in Phase 3's import service — still mock-mode.                                                                                 
+  - Content prep storefront URL inference — currently optional caller arg; will auto-populate once Shopify import returns a public URL.     
+
+Phase 5 — what shipped                                                                                                                                          
+                                                                                                                                                                  
+  Domain. AdTemplateInput, AdJobRequestInput, ApprovalDecisionInput schemas. The defaultStatus field is a Zod literal "PAUSED" — the type system rejects any other
+   value at the boundary.                                                                                                                                         
+                                                                                                                                                                  
+  Adapter. packages/meta/ads/src/service.ts now has:                                                                                                              
+  - MetaAdsAdapter interface with mode: "live" | "dev"                                                                                                            
+  - DevModeMetaAdsAdapter — synthesizes hierarchy IDs deterministically                                                                                           
+  - GraphMetaAdsAdapter — real Marketing API calls in order: /{adAccount}/campaigns → /adsets → /adcreatives → /ads. Forces status=PAUSED at every level. Persists
+   each successful id before attempting the next call so a mid-pipeline failure returns partial with the IDs we got, not failed.                                  
+  - buildMetaAdsAdapter(client, accessToken) factory — falls back to dev-mode when token is null.                                                                 
+                                                                                                                                                                  
+  DB repos. Template CRUD, ad-job CRUD with attempts/results, decideApproval (idempotent — where: { status: "pending" }), recordEnvironmentCheck,                 
+  listLatestEnvironmentChecks.                                                                                                                                    
+                                                                                                                                                                  
+  API services.                                                                                                                                                   
+  - ad-orchestrator.createAdJobWithApproval — creates AdJob + pending ApprovalRequest. Never enqueues directly. Validates the template's defaultStatus === 
+  "PAUSED", the mapping is imported, and the template isActive.                                                                                                   
+  - approval-service.decide — transitions pending → approved/rejected; on approved for an ad_job, enqueues meta.ad.create. Race-safe via updateMany where status: 
+  pending.                                                                                                                                                        
+  - environment-check — pings DB, validates Redis URL, evaluates Shopify/Meta/supplier configs, splits Meta into publish-capable vs ads-capable.                  
+                                                                                                                                                
+  API routes.                                                                                                                                                     
+  - POST/GET/GET/PUT/DELETE /api/ads/meta/templates[/:id]                                                                                                         
+  - POST /api/ads/meta/create — returns 202 with {adJobId, approvalRequestId, correlationId}                                                                      
+  - GET /api/ads/meta/jobs, GET /api/ads/meta/jobs/:id                                                                                                            
+  - GET /api/approvals (filterable by status), POST /api/approvals/:id/approve|reject                                                                             
+  - GET /api/environment/checks, POST /api/environment/checks/run                                                                                                 
+                                                                                                                                                                  
+  Worker. meta-ad-create.ts is now real:                                                                                                                          
+  1. Claims idempotency key.                                                                                                                                      
+  2. Loads AdJob, transitions to processing, records ad_job_processing event.                                                                                     
+  3. Loads mapping → supplier product, loads template, runs ContentPreparation.
+  4. Calls adsAdapter.createPausedAd(...) — real or dev mode.                                                                                                     
+  5. Persists AdResult with whatever hierarchy IDs were obtained (even on partial/failed).                                                                        
+  6. Records one JobEvent per successful Meta object: campaign_created, adset_created, ad_creative_created, ad_created.                                           
+  7. On paused: AdJob → paused, audit ad_job.paused.                                                                                                              
+  8. On partial: AdJob → failed, increments retry, JobEvent partial_failure with the surviving hierarchy in payload, audit ad_job.partial_failure. Throws so      
+  BullMQ schedules retry.                                                                                                                                         
+  9. On failed: same minus the partial hierarchy.                                                                                                                 
+                                                                                                                                                                  
+  UI.                                                                                                                                                             
+  - AdTemplates.tsx — list, create modal (name/objective/country/daily budget/currency), delete. PAUSED is communicated and locked.
+  - AdsCenter.tsx — list ad jobs with status filter, create modal that picks a mapping + template, banner that explains "no ad spend until approval".             
+  - AdJobDetail.tsx — live-polling page showing the four hierarchy IDs (C·→A markers), latest result with each Meta object id, full attempt timeline.
+  - ApprovalQueue.tsx — pending/approved/rejected filter, approve/reject modal with optional reason. The approve modal warns the operator the worker will run     
+  after their click.                                                                                                                                              
+  - EnvironmentChecks.tsx — per-provider cards across DB / queue / Shopify / Meta / supplier with Run all checks action.                                          
+                                                                                                                                                                  
+  Tests.                                                                                                                                                          
+  - packages/meta/ads/__tests__/service.test.ts             
+    - DevModeMetaAdsAdapter returns paused with full hierarchy                                                                                                    
+    - Paused-by-default invariant: every /campaigns, /adsets, /ads call has status=PAUSED in its body
+    - Mid-pipeline failure → partial with surviving hierarchy                                                                                                     
+    - Initial failure → failed (no hierarchy created)                                                                                                             
+  - packages/domain/__tests__/approval-transitions.test.ts — pins the "only pending can be decided" rule.                                                         
+                                                                                                                                                                  
+  End-to-end Phase 5 flow                                                                                                                                         
+                                                                                                                                                                  
+  # fresh start (or: pnpm --filter @ssa/db prisma:migrate:dev --name phase5)                                                                                      
+  pnpm --filter @ssa/db prisma:generate                                                                                                                           
+  pnpm --filter @ssa/db prisma:migrate:dev --name phase5    
+  pnpm --filter @ssa/db db:seed                                                                                                                                   
+                                                            
+  pnpm --filter @ssa/api dev                                                                                                                                      
+  pnpm --filter @ssa/workers dev      # logs:  fbMode=dev igMode=dev adsMode=dev
+  pnpm --filter @ssa/admin-web dev                                                                                                                                
+                                                            
+  In the admin UI:                                                                                                                                                
+  1. Ad Templates → New template → fills in name/objective/budget → submit.
+  2. Import Center → drive a Phase 3 import to completed so a ProductMapping exists.                                                                              
+  3. Ads Center → New ad → pick the mapping + template → submit. UI navigates back to the list. AdJob shows status: queued. No worker has run yet — banner
+  explains why.                                                                                                                                                   
+  4. Approvals (under Workspace) → pending request appears. Click Approve. Modal warns about Marketing-API side-effect.                                           
+  5. After approval: worker picks up meta.ad.create, you see in Ads Center the row transitioning queued → processing → paused. Click into Ad Job Detail to see the
+   four-level hierarchy IDs (synthetic in dev mode), attempts timeline, and audit log.                                                                            
+  6. Environment page (under Workspace) → Run all checks → see DB ✅, queue ✅, Shopify ⚠ (no creds), Meta ⚠ (no token).                                          
+                                                                                                                                                                  
+  Tests                                                                                                                                                           
+                                                                                                                                                                  
+  pnpm test                                                                                                                                                       
+                                                                                                                                                                  
+  Covers across all phases: pricing rule math, mock connector normalization, Shopify import service + webhook HMAC, content prep, retry eligibility, IG container 
+  state machine (success/error/timeout), Meta ads adapter PAUSED invariant + partial-failure preservation, and the approval transition rule.
+                                                                                                                                                                  
+  All 5 phases acceptance summary                           
+
+  ┌───────┬────────┬───────────────────────────────────────────────────────────────────────────────────────────────┐                                              
+  │ Phase │ Status │                                    Key user-visible thing                                     │
+  ├───────┼────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤                                              
+  │ 1     │ ✅     │ Repo skeleton, infra, env, build pipeline                                                     │
+  ├───────┼────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ 2     │ ✅     │ Compileable monorepo with all packages and apps wired                                         │                                              
+  ├───────┼────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤                                              
+  │ 3     │ ✅     │ Search → import → live job tracking → audit trail                                             │                                              
+  ├───────┼────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤                                              
+  │ 4     │ ✅     │ Facebook/Instagram publish (with bounded IG poll), retry, inventory alerts, connection health │
+  ├───────┼────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤                                              
+  │ 5     │ ✅     │ Ad templates, paused-by-default ad creation gated by approval, env checks                     │
+  └───────┴────────┴───────────────────────────────────────────────────────────────────────────────────────────────┘                                              
+                                                            
+  What's still deliberately not real                                                                                                                              
+                                                            
+  These were out-of-scope for the 5-phase spec but are the natural next stops:                                                                                    
+                                                            
+  - Real Shopify OAuth + App Bridge session-token verification (Phase 3 spec was permissive on auth; we use a header-based dev session).                          
+  - Real Shopify GraphQL productCreate writes (Phase 3 still uses the mock adapter — the GraphQLShopifyImportAdapter is scaffolded, just not implemented).
+  - Real supplier API calls for CJ/Spocket/AutoDS/Zendrop (the credentials schemas + rate-limit shapes + connector classes are in place; bodies throw             
+  not_implemented).                                                                                                                                               
+  - Multi-image / video / carousel publishing.                                                                                                                    
+  - Live ad activation flow — the Ads Center deliberately does not flip ads to ACTIVE. Operators must do that in Meta Ads Manager.                                
+                                                                                                                                                                  
+  Phase 5 done. The full alpha walks through search → import → publish → ad-with-approval entirely on local infra, with deterministic dev-mode fallbacks where    
+  real API tokens aren't present.       
+
+
+    Summary of what changed                                                                                                                                         
+                                                                                                                                                                  
+  New package: @ssa/connector-aliexpress with the same shape as the others — credentials.ts (Zod), connector.ts (rate-limited stub), README.md documenting the    
+  Open Platform endpoints.                                                                                                                                        
+                                                                                                                                                                  
+  Files modified:                        
+
+  ┌────────────────────────────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────────────────────┐
+  │                                  File                                  │                                      Change                                      │
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤
+  │ packages/db/prisma/schema.prisma                                       │ Added aliexpress to the SupplierCode enum                                        │
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤
+  │ packages/domain/src/supplier.ts                                        │ Added aliexpress to the Zod SupplierCode enum                                    │   
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤   
+  │ packages/config/src/env.ts                                             │ New SUPPLIER_ALIEXPRESS_* vars + SupplierEnv() entry                             │   
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤   
+  │ packages/config/src/feature-flags.ts                                   │ Added SupplierAliExpress: "supplier.aliexpress"                                  │
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤   
+  │ apps/api/src/services/connector-registry.ts                            │ Registers AliExpress when enabled + creds parse                                  │
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤   
+  │ apps/workers/src/services/connector-registry.ts                        │ Same                                                                             │
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤   
+  │ apps/api/package.json, apps/workers/package.json                       │ Workspace deps for all five real suppliers (the registry imports were missing    │
+  │                                                                        │ some)                                                                            │   
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤
+  │ apps/admin-web/src/pages/InventoryAlerts.tsx                           │ Added aliexpress to the inventory-sync supplier picker                           │   
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤
+  │ .env.example                                                           │ New SUPPLIER_ALIEXPRESS_* block with the SG endpoint default                     │   
+  ├────────────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────────────┤
+  │ README.md, docs/architecture.md, docs/adapters.md,                     │ Updated supplier listings                                                        │   
+  │ docs/product-spec.md                                                   │                                                                                  │
+  └────────────────────────────────────────────────────────────────────────┴──────────────────────────────────────────────────────────────────────────────────┘   
+                                         
+  To pick up the change locally                                                                                                                                   
+                                                                                                   
+  pnpm install                                                      # picks up new workspace package + new deps                                                   
+  pnpm --filter @ssa/db prisma:generate                             # refresh Prisma client with new enum value                                                   
+  pnpm --filter @ssa/db prisma:migrate:dev --name add_aliexpress    # ALTER TYPE … ADD VALUE 'aliexpress'                                                         
+                                                                                                                                                                  
+  Then either restart the running services, or they'll auto-reload via tsx watch.                                                                                 
+                                                                                                                                                                  
+  What you'll need to enable real AliExpress                                                                                                                      
+                                         
+  1. Apply for AliExpress Open Platform access at https://openservice.aliexpress.com/ — you'll fill out a developer application; approval is manual.              
+  2. Once approved, create an Open Platform app to get:                                            
+    - appKey                                                                                                                                                      
+    - appSecret                                                                                    
+  3. For the Dropshipping API endpoints (aliexpress.ds.*) you also need an authorised per-merchant OAuth accessToken. You go through the Open Platform's auth     
+  dance to obtain it for whoever's seller account you're acting on.                                                                                               
+  4. Set in .env:                                                                                  
+  SUPPLIER_ALIEXPRESS_ENABLED=true                                                                                                                                
+  SUPPLIER_ALIEXPRESS_APP_KEY=...                                                                  
+  SUPPLIER_ALIEXPRESS_APP_SECRET=...                                                                                                                              
+  SUPPLIER_ALIEXPRESS_ACCESS_TOKEN=...                                                             
+  5. Restart workers + api. The boot log's suppliers: [...] array will now include aliexpress.                                                                    
+                                                                                                                                                                  
+  ⚠ Same caveat as the other real suppliers: the connector currently throws not_implemented on every method. The credentials schema, registry wiring, rate-limit  
+  bucket (20 capacity, 5/s refill — sized to AliExpress's typical app-tier QPS), and feature-flag gating are all in place. Filling in searchProducts against      
+  aliexpress.affiliate.product.query and getProduct against aliexpress.ds.product.get is one focused phase of work — say "implement AliExpress search + product   
+  detail" and I'll take it on.                                                                              

@@ -1,0 +1,526 @@
+# Phase 4 Developer Spec for Claude Code
+
+## Purpose
+
+Phase 4 upgrades the existing internal alpha into an operational beta.
+
+By the end of this phase, the app must be able to:
+- publish imported products to Facebook Page
+- publish imported products to Instagram Business
+- persist publish outcomes and attempts
+- retry failed publish jobs safely
+- surface inventory risk and sync alerts
+- show connection health and missing configuration in the admin UI
+
+This phase is focused on reliable operations, not advanced ad automation.
+
+## Context
+
+Assume Phase 3 already exists with:
+- monorepo structure
+- admin web app
+- API server
+- worker service
+- Prisma schema and migrations
+- supplier search and product detail flow
+- Shopify import flow
+- job persistence
+- audit logging basics
+
+Do not rebuild Phase 3.
+Extend it cleanly.
+
+## Product Goal
+
+The merchant should be able to:
+1. import a supplier product into Shopify
+2. select the imported product for social publishing
+3. publish to Facebook or Instagram
+4. inspect result, retries, and errors
+5. detect inventory issues affecting mapped products
+
+## In Scope
+
+### Social publishing
+- Facebook Page image publishing
+- Instagram Business single-image publishing
+- normalized content preparation
+- publish result persistence
+- retry handling
+- job attempt history
+
+### Operations
+- inventory sync
+- inventory alert generation
+- connection health checks
+- missing token/config warnings
+- publish/job visibility in UI
+
+### Admin UI
+- Publish Center
+- Publish Result Detail
+- Inventory Alerts
+- Settings / Connections
+
+## Out of Scope
+
+- Meta ads campaign optimization
+- advanced analytics dashboards
+- reels/video automation at scale
+- AI-generated creative production
+- full supplier order routing
+- public billing/subscription features
+- multi-image carousel perfection
+- multi-tenant onboarding polish beyond what is needed for beta
+
+## Architecture Rules
+
+- Keep all Meta logic behind dedicated adapters/services.
+- Do not call Graph API directly from UI code.
+- Keep controllers thin.
+- Keep job state explicit in database records.
+- Persist attempts and results; do not rely on logs only.
+- Design for retries and idempotency.
+- All async flows must be inspectable from DB and admin UI.
+
+## Required Integrations
+
+### Facebook Page publishing
+Implement a service for publishing product posts to a Facebook Page through Meta Graph API.
+
+Support minimum payload:
+- pageId
+- pageAccessToken
+- imageUrl
+- caption
+
+Persist:
+- external post id if available
+- normalized response
+- failure details
+- timestamps
+
+### Instagram Business publishing
+Implement Instagram publishing using the official content publishing flow.
+
+Required sequence:
+1. create media container
+2. check processing status until ready, failed, or timeout
+3. publish the container
+4. persist creation id, publish id, status, and errors
+
+Support minimum payload:
+- igUserId
+- accessToken
+- imageUrl
+- caption
+
+Important constraints:
+- media URL must be publicly reachable by Meta
+- publishing logic must support bounded wait/polling
+- processing state must be persisted
+- failure states must be visible and retryable
+
+## Domain Model Additions
+
+Extend Prisma schema with the following models or equivalents.
+
+### PublishTarget
+Represents where a post is intended to go.
+
+Fields:
+- id
+- shopId
+- channel              // facebook | instagram
+- pageId               // nullable for instagram if stored elsewhere
+- igUserId             // nullable for facebook
+- isDefault
+- createdAt
+- updatedAt
+
+### PublishResult
+Represents the final or latest known outcome of a publish job.
+
+Fields:
+- id
+- publishJobId
+- shopId
+- channel
+- status               // queued | processing | published | failed | timeout
+- externalPostId
+- externalCreationId
+- errorCode
+- errorMessage
+- rawResponseJson
+- createdAt
+- updatedAt
+
+### PublishAttempt
+Represents a single execution attempt of a publish job.
+
+Fields:
+- id
+- publishJobId
+- attemptNumber
+- status               // started | processing | succeeded | failed | timeout
+- requestJson
+- responseJson
+- errorCode
+- errorMessage
+- startedAt
+- finishedAt
+
+### InventoryAlert
+Represents stock or supplier risk affecting a mapped product.
+
+Fields:
+- id
+- shopId
+- supplierCode
+- supplierProductId
+- productMappingId
+- alertType            // out_of_stock | price_changed | shipping_risk | unavailable
+- severity             // low | medium | high
+- message
+- resolvedAt
+- createdAt
+- updatedAt
+
+### ConnectionHealthSnapshot
+Represents current readiness of external integrations.
+
+Fields:
+- id
+- shopId
+- provider             // shopify | meta | supplier
+- status               // healthy | warning | error
+- summary
+- detailsJson
+- checkedAt
+
+## Existing Model Expansion
+
+Extend existing job/audit models where needed.
+
+### PublishJob
+Ensure it includes:
+- id
+- shopId
+- channel
+- status
+- payloadJson
+- retryCount
+- maxRetries
+- errorMessage
+- createdAt
+- updatedAt
+
+### JobEvent
+Ensure it can record:
+- jobType
+- jobId
+- eventName
+- eventPayloadJson
+- createdAt
+
+### AuditLog
+Ensure publish and retry actions are recorded with actor and entity context.
+
+## Backend APIs
+
+Implement or extend these endpoints.
+
+### Publish
+- POST `/api/publish/facebook`
+- POST `/api/publish/instagram`
+- GET `/api/publish/results`
+- GET `/api/publish/results/:id`
+
+### Jobs
+- GET `/api/jobs/recent`
+- GET `/api/jobs/:jobType/:jobId`
+- POST `/api/jobs/:jobType/:jobId/retry`
+
+### Inventory
+- POST `/api/inventory/sync`
+- GET `/api/inventory/alerts`
+
+### Connections
+- GET `/api/settings/connections/health`
+- POST `/api/settings/connections/validate`
+
+## API Validation Rules
+
+### Publish request validation
+Require:
+- shopId
+- mapped or imported product reference
+- channel
+- media URL
+- caption length checks
+- required Meta identifiers/tokens
+
+Reject early when:
+- no product mapping
+- no media URL
+- missing Meta credentials
+- Instagram account is not configured
+- publish target is missing
+- media URL is private or obviously invalid
+
+### Retry validation
+Allow retry only when:
+- job status is failed or timeout
+- retryCount < maxRetries
+- required credentials still exist
+
+## Services To Implement
+
+### ContentPreparationService
+Responsibilities:
+- build publish caption from product data
+- choose image URL
+- enforce basic content rules
+- normalize text length and hashtags if used
+- return normalized publish payload
+
+### FacebookPublisherService
+Responsibilities:
+- validate required config
+- send request to Facebook Page publishing endpoint
+- normalize response
+- return structured success/failure result
+
+### InstagramPublisherService
+Responsibilities:
+- create container
+- query container processing state
+- publish container when ready
+- normalize status progression
+- return structured success/failure result
+
+### PublishOrchestratorService
+Responsibilities:
+- receive publish request
+- create publish job
+- enqueue worker event
+- record audit log
+- expose result lookup helpers
+
+### InventorySyncService
+Responsibilities:
+- fetch supplier inventory snapshot
+- compare with cached state
+- detect status changes
+- create or resolve alerts
+- write audit and job events
+
+### ConnectionHealthService
+Responsibilities:
+- validate Shopify config presence
+- validate Meta config presence
+- validate supplier config presence
+- report healthy/warning/error per provider
+
+## Queue / Worker Requirements
+
+Implement workers for:
+- `meta.publish.facebook.requested`
+- `meta.publish.instagram.requested`
+- `inventory.sync.requested`
+
+Each worker must:
+1. load the job
+2. create a PublishAttempt or sync attempt record
+3. update job status to processing
+4. append JobEvent rows for major transitions
+5. call the appropriate service
+6. persist structured result
+7. mark success, failure, or timeout explicitly
+8. create audit logs
+
+### Retry behavior
+- bounded retries only
+- no infinite loops
+- increment retryCount explicitly
+- preserve all previous attempts
+- create new JobEvent entries on retry
+
+### Timeout behavior
+Instagram processing can take time.
+Implement bounded polling with configurable:
+- max wait duration
+- polling interval
+
+If timeout occurs:
+- mark job status as timeout
+- persist last known container status
+- keep retry option visible
+
+## Admin UI Requirements
+
+Use Shopify embedded app conventions and Polaris-style UI patterns.
+
+### Publish Center page
+Must include:
+- recent publish jobs
+- filters by channel and status
+- table with product, channel, status, last updated
+- retry button for eligible failures
+- link to publish result detail
+
+Suggested components:
+- Page
+- Card
+- IndexTable
+- Badge
+- Banner
+- EmptyState
+
+### Publish Result Detail page
+Must show:
+- product identity
+- channel
+- current status
+- publish attempts timeline
+- external creation/post ids
+- latest normalized response
+- latest error code/message
+- retry action if eligible
+
+### Inventory Alerts page
+Must show:
+- supplier product reference
+- mapped Shopify product if available
+- alert type
+- severity
+- created time
+- resolved state
+- filters for open/resolved alerts
+
+### Settings / Connections page
+Must show health per provider:
+- Shopify
+- Meta
+- Supplier
+
+For each provider show:
+- status badge
+- missing env/config items
+- target identifiers where safe to display
+- validation timestamp
+- warning banners for missing tokens/scopes/callback issues
+
+## UX Requirements
+
+- Show actionable errors, not generic failures.
+- Distinguish queued, processing, published, failed, and timeout clearly.
+- Avoid blocking full-page forms where a background job is more appropriate.
+- Prefer merchant-readable wording in the UI.
+- Keep embedded app behavior stable and predictable.
+
+## Environment and Config
+
+Support environment-driven configuration.
+
+Expected env variables should include equivalents of:
+- META_APP_ID
+- META_APP_SECRET
+- META_PAGE_ID
+- META_PAGE_ACCESS_TOKEN
+- META_IG_USER_ID
+- SHOPIFY_API_KEY
+- SHOPIFY_API_SECRET
+- SHOPIFY_SCOPES
+- SUPPLIER_* variables
+- PUBLIC_MEDIA_BASE_URL if needed
+- JOB_MAX_RETRIES
+- IG_PUBLISH_POLL_INTERVAL_MS
+- IG_PUBLISH_MAX_WAIT_MS
+
+Do not hardcode secrets.
+Add config validation on server start where appropriate.
+
+## Observability Requirements
+
+Implement structured logging for:
+- publish job created
+- publish attempt started
+- external API success/failure
+- retry requested
+- timeout occurred
+- inventory alert created/resolved
+
+Persist enough structured data to debug without reading raw server logs.
+
+## Testing Requirements
+
+Add meaningful automated tests for:
+
+### Unit tests
+- content preparation rules
+- Facebook request shaping
+- Instagram container flow state handling
+- retry eligibility rules
+- inventory alert generation
+- connection health evaluation
+
+### Integration tests
+- publish job creation API
+- worker status transitions
+- result persistence
+- retry endpoint behavior
+
+Mock external Meta responses cleanly.
+
+## Documentation Requirements
+
+Update docs with:
+- Phase 4 architecture overview
+- publish flow sequence
+- required env vars
+- local development instructions
+- mocked Meta testing approach
+- known limitations for beta
+
+Add or update:
+- `README.md`
+- `docs/phase4-architecture.md`
+- `docs/meta-publishing.md`
+- `docs/run-workers.md`
+
+## Delivery Rules for Claude Code
+
+Before coding:
+1. summarize current repo state
+2. list files to create or modify
+3. list assumptions and missing credentials
+4. propose implementation order
+
+Then implement in small, coherent steps.
+
+Do not:
+- jump to Phase 5 ads logic
+- add speculative analytics dashboards
+- overbuild unsupported media types
+- collapse everything into one giant service
+
+## Acceptance Criteria
+
+Phase 4 is complete when all of the following are true:
+
+1. A previously imported product can create a Facebook publish job.
+2. A previously imported product can create an Instagram publish job.
+3. Instagram publishing uses media container then publish flow.
+4. Publish results and attempts are stored and visible in UI.
+5. Failed jobs can be retried within bounded retry rules.
+6. Inventory sync can generate visible alerts.
+7. Settings page shows connection health and missing configuration.
+8. Worker and API flows are testable locally with mocked Meta responses.
+9. Code remains modular and consistent with existing monorepo boundaries.
+
+## Final Instruction
+
+Implement only Phase 4.
+Stop after Phase 4 is complete.
+Do not begin ad-template or Meta ads creation work.

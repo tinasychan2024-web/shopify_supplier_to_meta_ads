@@ -1,0 +1,31 @@
+declare const brand: unique symbol;
+type Brand<T, B extends string> = T & { readonly [brand]: B };
+
+export type MerchantId = Brand<string, "MerchantId">;
+export type ShopId = Brand<string, "ShopId">;
+export type SupplierConnectionId = Brand<string, "SupplierConnectionId">;
+export type SupplierProductId = Brand<string, "SupplierProductId">;
+export type ShopifyProductId = Brand<string, "ShopifyProductId">;
+export type ShopifyVariantId = Brand<string, "ShopifyVariantId">;
+export type ProductMappingId = Brand<string, "ProductMappingId">;
+export type PricingRuleId = Brand<string, "PricingRuleId">;
+export type PublishJobId = Brand<string, "PublishJobId">;
+export type PublishResultId = Brand<string, "PublishResultId">;
+export type PublishAttemptId = Brand<string, "PublishAttemptId">;
+export type PublishTargetId = Brand<string, "PublishTargetId">;
+export type AdTemplateId = Brand<string, "AdTemplateId">;
+export type AdJobId = Brand<string, "AdJobId">;
+export type AdResultId = Brand<string, "AdResultId">;
+export type AdAttemptId = Brand<string, "AdAttemptId">;
+export type AdCreativeDraftId = Brand<string, "AdCreativeDraftId">;
+export type ApprovalRequestId = Brand<string, "ApprovalRequestId">;
+export type AuditLogId = Brand<string, "AuditLogId">;
+export type InventoryAlertId = Brand<string, "InventoryAlertId">;
+export type EnvironmentCheckId = Brand<string, "EnvironmentCheckId">;
+export type CorrelationId = Brand<string, "CorrelationId">;
+export type IdempotencyKey = Brand<string, "IdempotencyKey">;
+
+export const asMerchantId = (s: string): MerchantId => s as MerchantId;
+export const asShopId = (s: string): ShopId => s as ShopId;
+export const asCorrelationId = (s: string): CorrelationId => s as CorrelationId;
+export const asIdempotencyKey = (s: string): IdempotencyKey => s as IdempotencyKey;

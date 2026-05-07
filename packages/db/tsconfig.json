@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "tsBuildInfoFile": "./.tsbuildinfo",
+    "types": ["node"],
+    // Prisma's generated input types use plain optional properties (T | undefined)
+    // which fights `exactOptionalPropertyTypes`. The repository layer is the only
+    // place this matters; it's the seam where domain types meet Prisma types.
+    "exactOptionalPropertyTypes": false
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"],
+  "references": [{ "path": "../domain" }]
+}

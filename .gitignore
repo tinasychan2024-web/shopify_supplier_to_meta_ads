@@ -1,0 +1,43 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# turbo
+.turbo/
+
+# env
+.env
+.env.local
+.env.*.local
+
+# logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# testing
+coverage/
+.nyc_output/
+
+# editor
+.idea/
+.vscode/*
+!.vscode/settings.json.example
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# prisma
+*.db
+*.db-journal
+
+# docker volumes
+infra/docker/volumes/

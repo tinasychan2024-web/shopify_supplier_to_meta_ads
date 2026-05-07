@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(PGPASSWORD=postgres psql -U postgres -h 127.0.0.1 -c '\\\\l')",
+      "Bash(PGPASSWORD=app psql -U app -h 127.0.0.1 -c '\\\\l')",
+      "Bash(psql -h 127.0.0.1 -U vincent -c '\\\\l')",
+      "Bash(PGPASSWORD='Vin677803' psql -U postgres -h 127.0.0.1 -c \"SELECT version\\(\\);\")",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres)",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='app'\")",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres -c \"CREATE DATABASE app OWNER app\")",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='app_shadow'\")",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres -c \"CREATE DATABASE app_shadow OWNER app\")",
+      "Bash(PGPASSWORD='Vin677803' psql -U vincent -h 127.0.0.1 -d postgres -c \"GRANT ALL PRIVILEGES ON DATABASE app TO app; GRANT ALL PRIVILEGES ON DATABASE app_shadow TO app;\")",
+      "Bash(PGPASSWORD='app' psql -U app -h 127.0.0.1 -d app -c \"SELECT current_user, current_database\\(\\);\")",
+      "Bash(PGPASSWORD='Vin677803' psql *)",
+      "Bash(grep -v '^$')",
+      "Bash(pnpm install *)",
+      "Bash(pnpm --filter @ssa/db prisma:generate)",
+      "Bash(pnpm --filter @ssa/db prisma:migrate:dev --name init)",
+      "Bash(PGPASSWORD='app' psql *)",
+      "Bash(pkill -f \"tsx watch\")",
+      "Bash(pkill -f \"vite\")",
+      "Bash(pnpm --filter @ssa/admin-web add @shopify/polaris-icons)",
+      "Bash(kill 232222 232223 255450 255451)",
+      "Bash(pnpm --filter @ssa/config build)",
+      "Bash(awk '{print $2}')",
+      "Bash(xargs -r kill)",
+      "Bash(curl -s --max-time 3 http://localhost:3000/health)",
+      "Bash(redis-cli -h 127.0.0.1 -p 6379 ping)",
+      "Read(//etc/redis/**)",
+      "Bash(REDISCLI_AUTH='StrongRedisPassw0rd!' redis-cli *)",
+      "Bash(curl -s --max-time 3 http://localhost:3000/ready)",
+      "Bash(curl -s -X POST http://localhost:3000/api/suppliers/search -H 'content-type: application/json' -H 'x-ssa-shop-id: dev-store.myshopify.com' -d '{\"text\":\"lamp\"}')"
+    ]
+  }
+}

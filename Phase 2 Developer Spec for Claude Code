@@ -1,0 +1,329 @@
+# Phase 2 Developer Spec for Claude Code
+
+## Purpose
+This document tells Claude Code exactly what to build in Phase 2.
+
+Phase 2 is **scaffolding and foundation implementation**, not full feature completion. The goal is to create a professional monorepo, shared packages, API skeleton, worker skeleton, config system, database schema foundation, and embedded Shopify admin shell so future phases can be built cleanly and safely.[1][2][3]
+
+## Phase 2 Goals
+Claude Code should generate a production-oriented monorepo with clear module boundaries, strong defaults, and compileable scaffolding. The result should feel like the starting point for a commercial Shopify SaaS app, not a hackathon prototype.[4][5]
+
+## Scope
+### In scope for Phase 2
+- monorepo setup
+- package manager/workspace config
+- TypeScript base config
+- app/package folder structure
+- backend API scaffold
+- worker scaffold
+- embedded Shopify admin web scaffold
+- shared domain package
+- shared config package
+- Prisma schema foundation
+- database client setup
+- queue abstraction setup
+- logging foundation
+- environment validation
+- health endpoints
+- placeholder supplier connector contract
+- placeholder Shopify client package
+- placeholder Meta client package
+- initial route map and empty handlers
+- initial job map and empty processors
+- basic README files for each major module
+
+### Out of scope for Phase 2
+- fully working OAuth flow
+- complete supplier integrations
+- full Shopify import implementation
+- full Instagram/Facebook publishing implementation
+- full Meta ads implementation
+- billing
+- analytics
+- trend scoring AI
+- production UI polish
+
+## Architecture Direction
+Use a modular TypeScript monorepo. High-level modules should depend on domain contracts and service abstractions, not vendor-specific implementation details. This mirrors common modularization guidance: define abstractions first, then keep implementations behind adapters with minimal public surface area.[6]
+
+## Recommended Stack
+- package manager: pnpm
+- monorepo orchestration: pnpm workspaces, optionally Turborepo later
+- frontend: React + Shopify Polaris + App Bridge-ready shell
+- backend API: Fastify + TypeScript
+- workers: Node.js + TypeScript
+- ORM: Prisma
+- database: PostgreSQL-ready schema, SQLite allowed only for local bootstrap if clearly isolated from production assumptions
+- validation: Zod
+- logging: Pino
+- queue: RabbitMQ abstraction layer, implementation can start with BullMQ-compatible interface only if RabbitMQ not scaffolded yet
+- testing placeholders: Vitest or equivalent
+
+Shopify app guides commonly recommend Remix/React Router style app architecture, Polaris, App Bridge, GraphQL Admin API, and Prisma-backed persistence for modern apps.[4]
+
+## Required Repository Structure
+Claude Code should generate this structure or a very close equivalent:
+
+```text
+apps/
+  admin-web/
+  api/
+  workers/
+packages/
+  domain/
+  config/
+  database/
+  observability/
+  queue/
+  supplier-connectors/
+  shopify/
+  meta/
+  ui/
+docs/
+infra/
+```
+
+### apps/admin-web
+Purpose:
+- embedded Shopify admin UI shell
+- Polaris-based layout
+- top-level navigation
+- pages as placeholders for Supplier Search, Import Center, Publish Center, Ads Center, Settings
+
+Minimum deliverables:
+- app shell
+- root layout
+- placeholder pages
+- shared navigation
+- environment bootstrap notes
+
+### apps/api
+Purpose:
+- internal API server
+- webhook endpoints
+- health endpoints
+- orchestration entrypoints
+
+Minimum deliverables:
+- Fastify app bootstrap
+- route registration structure
+- health route
+- placeholder route modules
+- config loading
+- logger wiring
+
+### apps/workers
+Purpose:
+- background job processors
+- scheduler placeholder
+- retry/dead-letter processing placeholder
+
+Minimum deliverables:
+- worker bootstrap
+- queue consumer bootstrap
+- placeholder processors
+- health/logging bootstrap
+
+### packages/domain
+Purpose:
+- central business types
+- Zod schemas
+- event names
+- enums
+- job payload contracts
+- core interfaces
+
+Minimum deliverables:
+- product-related types
+- supplier connector interfaces
+- shop mapping types
+- publish/ad job types
+- event constants
+
+### packages/config
+Purpose:
+- environment parsing
+- typed config objects per app
+- shared defaults
+
+### packages/database
+Purpose:
+- Prisma schema
+- Prisma client wrapper
+- migration notes
+- seed placeholder
+
+### packages/observability
+Purpose:
+- logger factory
+- request correlation helpers
+- tracing placeholders
+
+### packages/queue
+Purpose:
+- queue interface
+- RabbitMQ-oriented abstraction
+- job publisher/consumer contracts
+
+### packages/supplier-connectors
+Purpose:
+- connector base interface exports
+- mock supplier connector implementation
+- normalization helpers
+
+### packages/shopify
+Purpose:
+- Shopify client wrapper skeleton
+- webhook verification placeholder
+- import service interfaces
+- OAuth/session placeholder notes
+
+### packages/meta
+Purpose:
+- Facebook publishing client skeleton
+- Instagram publishing client skeleton
+- Meta ads client skeleton
+- token/config abstractions
+
+### packages/ui
+Purpose:
+- shared UI wrappers
+- reusable admin components later
+- provider setup for Polaris/App Bridge-ready patterns
+
+## Required Domain Foundations
+Claude Code should create these domain concepts in code as interfaces/types/schemas only where possible:
+
+- Merchant
+- Shop
+- SupplierConnection
+- SupplierProduct
+- SupplierVariant
+- ProductScore
+- ShopifyProductMapping
+- PricingRule
+- PublishJob
+- PublishResult
+- AdTemplate
+- AdJob
+- AdResult
+- AuditLog
+- OAuthTokenRef
+- InventorySnapshot
+
+## Initial Prisma Models
+Phase 2 should include an initial Prisma schema with at least these models:
+- Merchant
+- Shop
+- SupplierConnection
+- SupplierProduct
+- SupplierProductMedia
+- ProductMapping
+- PricingRule
+- PublishJob
+- AdJob
+- OAuthToken
+- AuditLog
+
+These models do not need every final field, but they must have enough structure to support Phase 3 and Phase 4 expansion.
+
+## Initial Routes To Scaffold
+### Public/Internal
+- `GET /health`
+- `GET /ready`
+
+### API
+- `POST /api/suppliers/search`
+- `GET /api/suppliers/products/:id`
+- `POST /api/imports/shopify`
+- `POST /api/publish/facebook`
+- `POST /api/publish/instagram`
+- `POST /api/ads/meta/create`
+- `GET /api/jobs/:id`
+
+### Webhooks
+- `POST /webhooks/shopify/products`
+- `POST /webhooks/shopify/orders`
+
+Handlers can return placeholder “not implemented” responses for now, but routing and validation structure should exist.
+
+## Initial Jobs To Scaffold
+- `shopify.product.import.requested`
+- `shopify.product.imported`
+- `meta.publish.facebook.requested`
+- `meta.publish.instagram.requested`
+- `meta.ads.create.requested`
+- `inventory.sync.requested`
+- `inventory.sync.completed`
+- `tracking.sync.requested`
+
+Include job payload schemas in `packages/domain` and queue interfaces in `packages/queue`.
+
+## Embedded Shopify Admin Requirements
+The admin app should be scaffolded for embedded Shopify usage. Use Shopify-native admin UI patterns and Polaris-ready structure so it can evolve into a proper embedded app experience later.[4]
+
+Required pages:
+- Dashboard
+- Supplier Search
+- Product Review placeholder
+- Import Center
+- Publish Center
+- Ads Center
+- Settings
+
+Each page can be basic, but routing and layout must exist.
+
+## Documentation Requirements
+Claude Code should create:
+- root `README.md`
+- `apps/api/README.md`
+- `apps/workers/README.md`
+- `apps/admin-web/README.md`
+- `packages/*/README.md` for major packages
+- `docs/architecture.md` skeleton if not present
+
+Each README should briefly explain responsibility, commands, and future expansion point.
+
+## Build and Quality Requirements
+The generated repo should:
+- install cleanly
+- compile without major type errors
+- use strict TypeScript
+- have clear environment examples
+- separate vendor integrations from domain logic
+- avoid giant placeholder files
+- include comments only where they materially explain future extension points
+
+## Claude Code Implementation Rules
+When executing this spec, Claude Code should:
+1. read `CLAUDE.md` and `docs/product-spec.md` first
+2. scaffold Phase 2 in small logical groups
+3. keep package boundaries clear
+4. avoid inventing unnecessary complexity
+5. prefer maintainable interfaces over fake completeness
+6. stop after generating the scaffold and foundation code
+7. not attempt to fully implement external API behavior yet
+
+## Expected Output From Claude Code
+Claude Code should generate:
+- repo structure
+- package manifests
+- tsconfig base
+- app bootstraps
+- shared package bootstraps
+- Prisma schema foundation
+- route scaffolds
+- worker scaffolds
+- placeholder vendor clients
+- minimal compileable code
+- README files
+
+## Success Criteria
+Phase 2 is successful if:
+- the monorepo structure is coherent
+- future phases have obvious extension points
+- apps and packages are clearly separated
+- Prisma and config foundations exist
+- API and worker bootstraps are present
+- the admin web app is scaffolded with a professional structure
+- the repo looks like the start of a sellable SaaS product, not a one-file prototype.[4][5]

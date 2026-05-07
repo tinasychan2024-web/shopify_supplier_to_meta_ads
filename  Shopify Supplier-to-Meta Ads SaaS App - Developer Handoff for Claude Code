@@ -1,0 +1,465 @@
+# Shopify Supplier-to-Meta Ads SaaS App — Developer Handoff for Call Code
+
+## Objective
+Build a production-grade SaaS application that lets a merchant search products from multiple dropshipping suppliers, import selected products into Shopify with one click, automatically publish products to Facebook and Instagram, and create Meta ads in a controlled workflow. The product must be commercially viable, easy to use, and structured for long-term maintainability.[1][2][3][4][5]
+
+## Product Positioning
+This is not a toy internal script. It is a merchant-facing embedded Shopify app with a professional admin experience, strong automation, auditability, and safe ad-launch controls. The first release should optimize for US-market dropshipping merchants and support a narrow supplier set before expanding.[1][2][5]
+
+## Primary User
+- Shopify merchant running dropshipping workflows
+- Wants product sourcing, import, publishing, and advertising in one place
+- Needs simple UX, low manual effort, and reliable automation
+- May manage multiple suppliers and needs inventory-safe workflows.[1][5]
+
+## Core Jobs To Be Done
+1. Search products across supported suppliers from one interface.[5]
+2. Review shipping, margin, media quality, and supplier reliability before import.[5][6]
+3. One-click import approved products into Shopify with pricing rules and SEO fields.[7][3]
+4. Sync products to Meta surfaces and optionally create organic Facebook and Instagram posts.[8][9]
+5. Create Meta ad campaigns from templates with ads defaulting to paused for review.[4][10]
+6. Keep inventory, pricing, and fulfillment mappings consistent over time.[5][6]
+
+## Product Principles
+- Embedded inside Shopify Admin by default using Shopify-native app patterns for trust and workflow continuity.[1][3]
+- Keep first-run UX simple: connect suppliers, connect Meta, search, import, publish, create ads.
+- Default to safety: draft imports optional, ads paused by default, approval queues where money can be spent.
+- Use clean domain boundaries so supplier connectors, Shopify sync, publishing, and ad automation are independent services.[11][4]
+- Build MVP around a few high-value supplier connectors and US shipping workflows before broad supplier coverage.[5][6]
+
+## Target Architecture
+Use an embedded Shopify app architecture with a React admin frontend and a TypeScript backend. Shopify guidance for modern app stacks commonly includes Remix or React Router style app architecture, Polaris for UI consistency, App Bridge for embedding, GraphQL Admin API for store access, and Prisma with PostgreSQL for production data storage.[2][3]
+
+### Recommended Stack
+| Layer | Recommendation | Reason |
+|---|---|---|
+| App shell | Embedded Shopify app | Best merchant UX in Shopify Admin[1] |
+| Frontend | React + TypeScript + Polaris | Native-feeling merchant interface[2][3] |
+| Backend | Node.js + TypeScript + Fastify or NestJS | Strong API structure and maintainability |
+| Auth | Shopify OAuth + App Bridge session flow | Standard embedded app approach[3] |
+| DB | PostgreSQL + Prisma | Durable production storage[3] |
+| Queue | RabbitMQ or BullMQ/Redis | Async orchestration for imports/publishing/ads[5] |
+| Search | PostgreSQL FTS initially, optional Meilisearch later | Faster MVP delivery |
+| Storage | S3 or R2 for normalized media/cache | Reliable media processing |
+| Observability | Pino + OpenTelemetry + Sentry | Required for commercial reliability |
+| Infra | Cloud Run / Render / Railway / AWS ECS | Easy managed deployment |
+
+## High-Level Modules
+### 1. Supplier Connector Layer
+Purpose: normalize product catalogs from multiple suppliers into one internal schema.
+
+Each supplier connector must support, where possible:
+- product search
+- product detail fetch
+- pricing fetch
+- inventory fetch
+- shipping destination coverage
+- shipping time estimates
+- order submission or forwarding
+- tracking number retrieval
+
+Use a connector interface:
+```ts
+interface SupplierConnector {
+  supplierCode: string;
+  searchProducts(query: SearchQuery): Promise<SupplierProduct[]>;
+  getProduct(productId: string): Promise<SupplierProductDetail>;
+  syncInventory(productIds: string[]): Promise<InventorySnapshot[]>;
+  submitOrder(input: SupplierOrderInput): Promise<SupplierOrderResult>;
+  getTracking(orderId: string): Promise<TrackingResult>;
+}
+```
+
+Internal normalized supplier fields:
+- supplierProductId
+- supplierCode
+- title
+- description
+- category
+- media[]
+- baseCost
+- currency
+- stockStatus
+- estimatedShipCountries[]
+- estimatedShipTimeByCountry
+- variants[]
+- brand
+- tags[]
+- rawPayload
+
+### 2. Product Intelligence Layer
+Purpose: score and sanitize supplier products before import.
+
+Scoring dimensions:
+- ships to US
+- ship speed to US
+- gross margin potential
+- image quality
+- has video or not
+- supplier reliability score
+- historical import rate
+- category eligibility
+
+Required business rules:
+- Reject products that cannot ship to US for MVP.[6]
+- Reject products missing acceptable media for auto-publish.
+- Reject products under configurable margin threshold.
+- Tag risky products for manual review.
+
+### 3. Shopify Import Layer
+Purpose: convert a normalized supplier product into a Shopify product.
+
+Capabilities:
+- create draft or active products
+- create variants
+- apply pricing rules
+- generate title, description, SEO description
+- assign tags, vendor, product type, collections
+- map supplier product to Shopify product/variant IDs
+- store fulfillment mapping metadata
+
+Use GraphQL Admin API where possible for long-term compatibility with modern Shopify app guidance.[3]
+
+### 4. Meta Commerce & Publishing Layer
+Purpose: push products to Facebook/Instagram surfaces and optionally publish organic posts.
+
+Capabilities:
+- sync product catalog/feed for Meta commerce workflows[12]
+- publish Facebook Page image/link posts[9]
+- publish Instagram Business content using media container + media_publish flow[8][13]
+- track post IDs, status, retry count, moderation state
+
+### 5. Meta Ads Automation Layer
+Purpose: create campaigns, ad sets, creatives, and ads using templates.
+
+Capabilities:
+- campaign templates by objective
+- country targeting presets, initially US
+- creative generation from product assets
+- paused-by-default ads for merchant review
+- ad creation audit log
+- optional catalog ad workflows later
+
+Meta ad objects revolve around campaigns, ad sets, and ads, so the codebase should mirror that object model.[4]
+
+### 6. Operations Layer
+Purpose: keep data accurate after import.
+
+Capabilities:
+- inventory sync
+- price sync
+- supplier order routing
+- tracking sync back to store
+- low-stock or unavailable handling
+- dead-letter queue processing
+
+Real-time inventory sync and multi-supplier routing are important for avoiding overselling in dropshipping workflows.[5]
+
+## Core Merchant Flows
+### Flow A — Onboarding
+1. Install app from Shopify.
+2. Complete OAuth and embedded app setup.[3]
+3. Connect Meta assets: Page, Instagram Business account, Ad Account.
+4. Connect one or more suppliers.
+5. Choose market preset: US.
+6. Set pricing rules and ad defaults.
+
+### Flow B — Search and Import
+1. Merchant enters query.
+2. App searches all enabled supplier connectors.
+3. Results show margin estimate, ship time to US, media count, supplier score.
+4. Merchant opens product detail.
+5. Merchant clicks Import to Shopify.
+6. Product is created as draft or active based on merchant setting.
+7. Mapping record is stored.
+
+### Flow C — Publish Social Content
+1. Imported product emits `product.imported` event.
+2. Content service generates caption template.
+3. Facebook post is created if enabled.[9]
+4. Instagram media container is created and then published if enabled.[8][13]
+5. Publish status is stored.
+
+### Flow D — Create Ads
+1. Merchant clicks Create Ads on a Shopify-linked product.
+2. App chooses an ad template.
+3. App uploads assets if needed.
+4. App creates campaign, ad set, creative, and ad through Meta Marketing API structure.[4]
+5. Ad defaults to paused.
+6. Merchant reviews and launches.
+
+### Flow E — Ongoing Sync
+1. Scheduler syncs supplier inventory.
+2. Out-of-stock products are paused, hidden, or flagged.
+3. Price changes can update Shopify price according to pricing policy.
+4. Tracking sync updates order records.
+
+## Recommended MVP Scope
+The first public version should intentionally stay narrow.[2][5]
+
+### In scope
+- 1 to 2 suppliers only
+- US market only
+- English product content only
+- Product search across connected suppliers
+- One-click import to Shopify
+- Pricing rule engine
+- Facebook and Instagram publishing for image-based posts
+- Meta ad creation with paused default
+- Basic inventory sync
+- Audit logs and retry queue
+
+### Out of scope for v1
+- 20+ suppliers
+- advanced AI product trend prediction
+- full video ad generation pipeline
+- Reels automation at scale
+- multi-region tax/localization
+- marketplace order orchestration across many storefronts
+- self-serve billing plans for third-party public launch
+
+## UX Requirements
+The app must feel native, simple, and fast inside Shopify Admin. Polaris should be used for merchant-facing UI because it aligns with Shopify design patterns and reduces merchant learning friction.[2][3]
+
+### Main Screens
+1. Dashboard
+   - connected suppliers
+   - products imported today
+   - ads created today
+   - sync alerts
+2. Supplier Search
+   - search box
+   - supplier filters
+   - market filter
+   - score and shipping estimates
+3. Product Detail Review
+   - media gallery
+   - supplier cost
+   - estimated margin
+   - shipping estimate
+   - import options
+4. Shopify Import Center
+   - imported products
+   - mapping status
+   - sync status
+5. Social Publish Center
+   - queued, published, failed posts
+6. Ads Center
+   - draft ads
+   - paused ads
+   - launch status
+7. Settings
+   - supplier credentials
+   - Meta connections
+   - pricing rules
+   - market presets
+
+### UX Rules
+- Every money-spending action needs confirmation or paused-default behavior.[10]
+- Show loading, success, failure, and retry states clearly.[2]
+- Keep onboarding to a guided wizard.
+- Provide audit trail for imports, publishing, and ad creation.
+- Surface operational alerts prominently: out of stock, invalid token, failed publish.
+
+## Data Model
+Suggested production tables:
+- merchants
+- shops
+- supplier_connections
+- supplier_products
+- supplier_product_media
+- supplier_inventory_snapshots
+- product_scores
+- shopify_products
+- shopify_variants
+- product_mappings
+- pricing_rules
+- publish_jobs
+- publish_results
+- ad_templates
+- ad_jobs
+- ad_results
+- supplier_orders
+- supplier_tracking
+- oauth_tokens
+- audit_logs
+- dead_letter_jobs
+
+## Event Model
+Use event-driven orchestration for reliability.
+
+Suggested event names:
+- `supplier.product.synced`
+- `supplier.product.scored`
+- `shopify.product.import.requested`
+- `shopify.product.imported`
+- `meta.publish.requested`
+- `meta.publish.completed`
+- `meta.publish.failed`
+- `meta.ad.create.requested`
+- `meta.ad.created`
+- `meta.ad.failed`
+- `inventory.sync.completed`
+- `tracking.sync.completed`
+
+## API Boundaries
+### Internal Backend APIs
+- `POST /api/suppliers/search`
+- `GET /api/suppliers/products/:id`
+- `POST /api/imports/shopify`
+- `POST /api/publish/facebook`
+- `POST /api/publish/instagram`
+- `POST /api/ads/meta/create`
+- `GET /api/jobs/:id`
+- `GET /api/audit-logs`
+
+### Webhooks
+- `POST /webhooks/shopify/products`
+- `POST /webhooks/shopify/orders`
+- `POST /webhooks/meta/status` (optional internal callback abstraction)
+
+## Engineering Requirements
+- TypeScript strict mode everywhere.
+- Shared domain package for connector/product/publish/ad schemas.
+- Zod validation for API inputs.
+- Raw-body HMAC verification for Shopify webhooks.
+- Idempotency keys for import and publish workflows.
+- Queue-based retries with dead-letter handling.
+- Background worker separation from request/response APIs.
+- Structured logging and correlation IDs.
+- Feature flags by merchant.
+- Unit tests for domain logic and connector adapters.
+- Contract tests for supplier adapters.
+- Integration tests for import and publish orchestration.
+
+## Security Requirements
+- Encrypt supplier credentials and Meta tokens at rest.
+- Do not store plaintext secrets in app tables.
+- Scope OAuth permissions minimally.
+- Enforce per-shop tenancy boundaries.
+- Add rate limiting on operational endpoints.
+- Log ad-creation actions with actor identity.
+
+## Commercial Readiness Requirements
+A sellable SaaS needs more than code. The first production-ready architecture should include:
+- stable onboarding
+- billing-ready account model
+- tenant-safe design
+- operation logs
+- retry and support tooling
+- clear failure messages
+- guided templates instead of raw API forms
+
+## Suggested Repository Structure
+```text
+apps/
+  admin-web/
+  api/
+  workers/
+packages/
+  ui/
+  domain/
+  connectors/
+  shopify/
+  meta/
+  config/
+  observability/
+infra/
+  docker/
+  terraform/
+docs/
+```
+
+## Suggested Monorepo Modules
+### packages/domain
+- schemas
+- events
+- entity types
+- business rules
+
+### packages/connectors
+- base connector contract
+- supplier implementations
+- normalization mappers
+
+### packages/shopify
+- oauth/session helpers
+- GraphQL Admin API client
+- import services
+- webhook verification helpers
+
+### packages/meta
+- Graph API client
+- Instagram publishing service
+- Facebook publishing service
+- Marketing API service
+
+### apps/api
+- REST endpoints
+- webhook endpoints
+- orchestrators
+
+### apps/workers
+- queue consumers
+- scheduled syncs
+- retry processors
+
+### apps/admin-web
+- embedded Shopify UI
+- supplier search UX
+- import center
+- publish center
+- ads center
+
+## Code Generation Instructions For Call Code
+Generate the project as a production-oriented TypeScript monorepo. Use clean architecture and keep external API code behind adapters. Prefer explicit service boundaries over a giant controller-heavy codebase.[11][3]
+
+### Phase 1
+Generate:
+- monorepo scaffolding
+- environment config
+- Prisma schema
+- Fastify API app
+- worker app
+- shared packages
+- Shopify auth placeholders
+- supplier connector interface
+- one mock supplier connector
+- Shopify import service skeleton
+- Meta publish service skeleton
+- Meta ads service skeleton
+- RabbitMQ integration
+- audit logging foundation
+
+### Phase 2
+Generate:
+- embedded Shopify Admin UI with Polaris
+- search page
+- product detail page
+- import wizard
+- publish center
+- ads center
+- settings page
+
+### Phase 3
+Generate:
+- onboarding wizard
+- pricing rule engine
+- job status timeline
+- retry/dead-letter admin panel
+- role-safe confirmations for launching ads
+
+## Non-Functional Quality Bar
+The output must be easy for a professional team to extend, not just a demo. Architecture should be modular, naming should be consistent, and code should favor explicit domain models over untyped JSON plumbing.[11]
+
+## What Good Looks Like
+- Merchant installs app and understands it in minutes.[1]
+- Product search is fast and understandable.
+- Import flow is one-click but not reckless.
+- Social publishing is automated but transparent.
+- Ad creation is template-driven and paused by default.[10]
+- Inventory sync prevents overselling risk.[5]
+- Support team can inspect logs and retry jobs.
+
+## Final Instruction To Call Code
+Build the app as if it will be sold commercially to Shopify merchants. Optimize for trust, safety, operator visibility, and maintainable architecture. Avoid overengineering the first release, but do not produce throwaway code. Prioritize an embedded Shopify app experience, a strong domain model, queue-based workflow orchestration, and clear operational tooling.[1][2][3][5]

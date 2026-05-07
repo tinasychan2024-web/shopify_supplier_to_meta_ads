@@ -1,0 +1,221 @@
+# Phase 3 Developer Spec for Claude Code
+
+## Purpose
+Phase 3 turns the Phase 2 scaffold into a working backend foundation with real domain logic, database models, a first connector path, basic Shopify import flow, job processing, and admin pages wired to backend APIs. The goal is not full platform completeness; it is a usable internal alpha with one realistic end-to-end path.[1][2][3]
+
+## Phase 3 Goals
+Build the first functional version of the system for these flows:
+- search supplier products via one mock connector and one real-connector-ready abstraction
+- review a supplier product in the admin UI
+- import a supplier product into Shopify as draft or active
+- persist product mappings and job state
+- trigger publish and ad jobs as queued records, even if downstream implementations stay partial
+- expose operator visibility through job status and audit logs
+
+## In Scope
+- expand Prisma schema from foundation to usable alpha models
+- add repository/service layer for core entities
+- implement one mock supplier connector end-to-end
+- wire supplier search API to connector layer
+- build supplier search and product detail pages in admin web
+- implement Shopify import service skeleton with one working path
+- add queue publisher for import/publish/ad jobs
+- implement workers for import and placeholder publish/ad handling
+- add audit log persistence
+- add job status timeline basics
+- add environment-specific config handling
+- add useful seed/dev data
+
+## Out of Scope
+- production-ready Meta publishing
+- real ad launch completion
+- multi-supplier order routing
+- advanced scoring AI
+- billing
+- multi-tenant public release hardening
+
+## Architecture Rules
+- Keep connector implementations behind a common interface.[4]
+- Keep Shopify API code inside the Shopify package.
+- Keep UI free from direct vendor API calls.
+- Persist state transitions for jobs instead of hiding async behavior in logs only.[3]
+- Prefer explicit service methods over controller-heavy logic.
+
+## Required Prisma Expansion
+Add or complete these models:
+- Merchant
+- Shop
+- SupplierConnection
+- SupplierProductCache
+- SupplierProductMedia
+- ProductMapping
+- PricingRule
+- ImportJob
+- PublishJob
+- AdJob
+- AuditLog
+- OAuthToken
+- JobEvent
+
+### Minimum fields expected
+#### SupplierProductCache
+- id
+- supplierCode
+- supplierProductId
+- title
+- description
+- currency
+- baseCost
+- shipToUS
+- estimatedShipDaysUS
+- rawPayloadJson
+- createdAt
+- updatedAt
+
+#### ProductMapping
+- id
+- shopId
+- supplierCode
+- supplierProductId
+- shopifyProductId
+- status
+- lastSyncedAt
+
+#### ImportJob / PublishJob / AdJob
+- id
+- shopId
+- jobType
+- status
+- payloadJson
+- errorMessage
+- retryCount
+- createdAt
+- updatedAt
+
+#### JobEvent
+- id
+- jobType
+- jobId
+- eventName
+- eventPayloadJson
+- createdAt
+
+## Backend APIs To Implement
+### Supplier APIs
+- `POST /api/suppliers/search`
+- `GET /api/suppliers/products/:supplierCode/:productId`
+
+### Import APIs
+- `POST /api/imports/shopify`
+- `GET /api/imports/:id`
+
+### Jobs APIs
+- `GET /api/jobs/:jobType/:jobId`
+- `GET /api/jobs/recent`
+
+### Audit APIs
+- `GET /api/audit-logs`
+
+## Supplier Layer Requirements
+Implement:
+- one `MockSupplierConnector`
+- optional `HttpFeedSupplierConnector` placeholder
+- normalization helpers returning a consistent `SupplierProduct` shape
+
+The mock connector must support:
+- search by keyword
+- product detail lookup
+- predictable test data for UI and API development
+
+## Shopify Import Requirements
+Implement a first real import path that:
+1. accepts a normalized supplier product
+2. applies a simple pricing rule
+3. creates a Shopify product via the Shopify service package
+4. stores the supplier-to-Shopify mapping
+5. creates an audit log entry
+6. emits or records import completion state
+
+If real Shopify credentials are missing, keep the service behind an adapter and support a mock mode. The code should still be architected for a real GraphQL Admin API path in the next step.[5]
+
+## Queue and Worker Requirements
+Implement real queue publishing and worker consumption for:
+- import jobs
+- publish jobs (placeholder processor allowed)
+- ad jobs (placeholder processor allowed)
+
+Each worker should:
+- load the job
+- update job status
+- append job events
+- record errors clearly
+- avoid silent failure
+
+Worker structure should be production-minded, similar to common background-job patterns used in scalable Shopify apps.[3]
+
+## Admin Web Requirements
+Implement these pages with real API wiring:
+- Supplier Search page
+- Supplier Product Detail page
+- Import Center page
+- Job Timeline page
+- Settings placeholder page
+
+### Supplier Search page
+Must support:
+- search input
+- supplier filter
+- results table
+- key columns: title, supplier, base cost, US ship support, estimated US days, media count
+- click through to detail
+
+### Supplier Product Detail page
+Must show:
+- title
+- description
+- media gallery placeholder
+- base cost
+- simple margin preview
+- import form with draft/active option
+
+### Import Center page
+Must show:
+- recent imports
+- current status
+- mapping state
+- links to job detail
+
+### Job Timeline page
+Must show:
+- recent jobs
+- status chips
+- last event timestamp
+- error snippet if failed
+
+Use Polaris-style structure and merchant-friendly layouts because embedded Shopify UX consistency is a strong product requirement.[6]
+
+## Testing Requirements
+Add meaningful tests for:
+- mock supplier search normalization
+- pricing rule application
+- import service orchestration
+- job status transitions
+- API validation behavior
+
+## Documentation Requirements
+Update:
+- root README with current runnable alpha scope
+- API README with routes
+- worker README with local run instructions
+- admin-web README with page map
+
+## Success Criteria
+Phase 3 is complete when a developer can:
+1. run the monorepo locally
+2. search mock supplier products from the UI
+3. open a product detail
+4. submit a Shopify import request
+5. see a stored job record and audit trail
+6. inspect recent jobs and status in the UI
+
+The result should be an internal alpha with one end-to-end happy path, not a production release.[1][2]

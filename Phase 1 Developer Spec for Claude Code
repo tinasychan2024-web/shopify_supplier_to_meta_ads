@@ -1,0 +1,92 @@
+# Claude Code Phase 1 Prompt
+
+Use this as the first prompt inside Claude Code for the Shopify dropshipping SaaS app repository.
+
+***
+
+Read these files first:
+- `CLAUDE.md`
+- `docs/product-spec.md`
+- any existing `docs/architecture.md` if present
+
+Then do **only Phase 1 planning**. Do not generate the whole application yet.
+
+## Task
+This repository will become a production-grade embedded Shopify SaaS app for:
+- multi-supplier product search
+- one-click Shopify import
+- Facebook and Instagram publishing
+- Meta ad creation
+- inventory and pricing synchronization
+
+For this round, do not write the entire app. Instead, produce a concrete Phase 1 implementation plan for the codebase.
+
+## What Phase 1 Should Cover
+Phase 1 should define the initial technical foundation only:
+- monorepo structure
+- app/package boundaries
+- backend/API app responsibilities
+- worker responsibilities
+- shared domain package boundaries
+- connector abstraction for suppliers
+- Shopify integration package boundaries
+- Meta integration package boundaries
+- database strategy
+- queue strategy
+- environment/config structure
+- observability/logging strategy
+- initial Prisma model list
+- initial API route map
+- initial event/job map
+
+## Deliverables Required In Your Response
+Please produce these sections in order:
+
+1. **Understanding**
+   - summarize the product and business goal
+   - summarize the MVP boundaries
+
+2. **Phase 1 Architecture Proposal**
+   - recommend the monorepo layout
+   - explain why each app/package exists
+   - explain how responsibilities are separated
+
+3. **Initial Folder Structure**
+   - output a proposed directory tree
+
+4. **Initial Domain Model Plan**
+   - list the first database models/tables to create
+   - describe each model in one short sentence
+
+5. **Initial Event and Queue Plan**
+   - list the first event names and job types
+   - explain which flows are synchronous vs asynchronous
+
+6. **Initial API Plan**
+   - list the first backend routes and webhook endpoints
+
+7. **Phase 1 Build Order**
+   - break implementation into small steps
+   - each step should be reviewable and safe to generate incrementally
+
+8. **Open Questions / Assumptions**
+   - list any assumptions you had to make
+   - identify decisions that should be confirmed before coding
+
+## Important Constraints
+- optimize for production-quality architecture, not a toy demo
+- keep MVP narrow and commercially realistic
+- do not overengineer advanced AI features yet
+- do not generate UI details beyond structure and responsibilities
+- do not generate Prisma schema or source code yet unless absolutely necessary to clarify structure
+- favor maintainability, operator visibility, and safety around ad spend
+- assume US-market first, 1–2 suppliers first, English content first
+- assume Meta ads should default to paused
+
+## Response Style
+Be structured, concrete, and implementation-oriented.
+Do not be vague.
+Do not produce marketing language.
+Do not jump directly into code generation.
+
+After producing the Phase 1 plan, stop and wait for the next instruction.

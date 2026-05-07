@@ -1,0 +1,823 @@
+// Prisma schema for the Shopify Supplier-to-Meta Ads SaaS App.
+// Phase 2 lays in foundational models with enough structure to support
+// Phase 3 import flow, Phase 4 publishing, and Phase 5 ads + approvals.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = []
+}
+
+datasource db {
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
+  // Pre-created shadow database — required when the app user lacks CREATEDB
+  // (true in most managed Postgres providers and in our native dev setup).
+  shadowDatabaseUrl = env("DATABASE_SHADOW_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum SupplierCode {
+  mock
+  cj
+  spocket
+  autods
+  zendrop
+  aliexpress
+}
+
+enum SupplierConnectionStatus {
+  pending
+  connected
+  invalid_credentials
+  disabled
+}
+
+enum CurrencyCode {
+  USD
+  EUR
+  GBP
+  CAD
+  AUD
+}
+
+enum OAuthProvider {
+  shopify
+  meta
+}
+
+enum ShopifyProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum ProductMappingStatus {
+  imported
+  pending_import
+  out_of_sync
+  supplier_unavailable
+  removed
+}
+
+enum ImportJobStatus {
+  queued
+  processing
+  completed
+  failed
+  cancelled
+}
+
+enum PricingRoundingMode {
+  none
+  psychological_99
+}
+
+enum PublishChannel {
+  facebook
+  instagram
+}
+
+enum PublishStatus {
+  queued
+  processing
+  published
+  failed
+  timeout
+}
+
+enum PublishAttemptStatus {
+  started
+  processing
+  succeeded
+  failed
+  timeout
+}
+
+enum AdJobStatus {
+  queued
+  processing
+  paused
+  created
+  failed
+  timeout
+}
+
+enum AdAttemptStatus {
+  started
+  processing
+  succeeded
+  failed
+  timeout
+}
+
+enum AdResultStatus {
+  paused
+  created
+  failed
+  partial
+}
+
+enum InventoryAlertType {
+  out_of_stock
+  price_changed
+  shipping_risk
+  unavailable
+}
+
+enum InventoryAlertSeverity {
+  low
+  medium
+  high
+}
+
+enum ApprovalEntityType {
+  ad_job
+  ad_template
+  publish_job
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+}
+
+enum AuditEntityType {
+  shop
+  supplier_connection
+  supplier_product
+  product_mapping
+  pricing_rule
+  publish_job
+  ad_template
+  ad_job
+  approval_request
+  environment_check
+}
+
+enum AuditActorKind {
+  user
+  system
+}
+
+enum EnvironmentName {
+  local
+  staging
+  production
+}
+
+enum HealthStatus {
+  healthy
+  warning
+  error
+}
+
+enum HealthProvider {
+  shopify
+  meta
+  supplier
+  database
+  queue
+}
+
+enum DeadLetterStatus {
+  open
+  replayed
+  dismissed
+}
+
+// ============================================================================
+// Tenancy
+// ============================================================================
+
+model Merchant {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  shops Shop[]
+
+  @@map("merchants")
+}
+
+model Shop {
+  id           String    @id @default(cuid())
+  merchantId   String
+  shopDomain   String    @unique
+  countryCode  String    @default("US")
+  installedAt  DateTime  @default(now())
+  uninstalledAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  merchant              Merchant               @relation(fields: [merchantId], references: [id])
+  oauthTokens           OAuthToken[]
+  supplierConnections   SupplierConnection[]
+  productMappings       ProductMapping[]
+  shopifyProducts       ShopifyProduct[]
+  pricingRules          PricingRule[]
+  importJobs            ImportJob[]
+  publishTargets        PublishTarget[]
+  publishJobs           PublishJob[]
+  adTemplates           AdTemplate[]
+  adJobs                AdJob[]
+  inventoryAlerts       InventoryAlert[]
+  auditLogs             AuditLog[]
+  approvalRequests      ApprovalRequest[]
+  environmentChecks     EnvironmentCheck[]
+  connectionHealth      ConnectionHealthSnapshot[]
+  featureFlags          FeatureFlagOverride[]
+  deadLetterJobs        DeadLetterJob[]
+
+  @@index([merchantId])
+  @@map("shops")
+}
+
+model OAuthToken {
+  id                  String        @id @default(cuid())
+  shopId              String
+  provider            OAuthProvider
+  accessTokenCipher   String
+  refreshTokenCipher  String?
+  scope               String[]
+  expiresAt           DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, provider])
+  @@index([shopId])
+  @@map("oauth_tokens")
+}
+
+// ============================================================================
+// Supplier domain
+// ============================================================================
+
+model SupplierConnection {
+  id           String                   @id @default(cuid())
+  shopId       String
+  supplierCode SupplierCode
+  status       SupplierConnectionStatus @default(pending)
+  // Encrypted credentials JSON; shape per supplier in packages/connectors/<x>.
+  credentialsCipher String?
+  lastSyncedAt DateTime?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, supplierCode])
+  @@index([shopId])
+  @@map("supplier_connections")
+}
+
+model SupplierProductCache {
+  id                          String       @id @default(cuid())
+  supplierCode                SupplierCode
+  supplierProductId           String
+  title                       String
+  description                 String       @db.Text
+  brand                       String?
+  category                    String?
+  tags                        String[]
+  baseCostMinor               BigInt
+  currency                    CurrencyCode @default(USD)
+  shipsToCountries            String[]
+  estimatedShipDaysUS         Int?
+  rawPayload                  Json
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
+
+  media SupplierProductMedia[]
+
+  @@unique([supplierCode, supplierProductId])
+  @@index([supplierCode])
+  @@map("supplier_product_cache")
+}
+
+model SupplierProductMedia {
+  id                       String  @id @default(cuid())
+  supplierProductCacheId   String
+  url                      String
+  kind                     String  // "image" | "video"
+  position                 Int
+
+  product SupplierProductCache @relation(fields: [supplierProductCacheId], references: [id], onDelete: Cascade)
+
+  @@index([supplierProductCacheId])
+  @@map("supplier_product_media")
+}
+
+model SupplierInventorySnapshot {
+  id                  String       @id @default(cuid())
+  supplierCode        SupplierCode
+  supplierProductId   String
+  supplierVariantId   String?
+  inStock             Boolean
+  baseCostMinor       BigInt?
+  currency            CurrencyCode?
+  observedAt          DateTime     @default(now())
+
+  @@index([supplierCode, supplierProductId])
+  @@map("supplier_inventory_snapshots")
+}
+
+model ProductScore {
+  id                  String       @id @default(cuid())
+  supplierCode        SupplierCode
+  supplierProductId   String
+  shipsToUS           Boolean
+  shipDaysUS          Int?
+  marginPercent       Float?
+  mediaCount          Int
+  hasVideo            Boolean
+  reliabilityScore    Float
+  totalScore          Float
+  evaluatedAt         DateTime     @default(now())
+
+  @@unique([supplierCode, supplierProductId])
+  @@map("product_scores")
+}
+
+// ============================================================================
+// Shopify products + mapping
+// ============================================================================
+
+model ShopifyProduct {
+  id                String                @id @default(cuid())
+  shopId            String
+  shopifyProductGid String
+  title             String
+  status            ShopifyProductStatus  @default(DRAFT)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  shop     Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  variants ShopifyVariant[]
+  mapping  ProductMapping?
+
+  @@unique([shopId, shopifyProductGid])
+  @@index([shopId])
+  @@map("shopify_products")
+}
+
+model ShopifyVariant {
+  id                 String       @id @default(cuid())
+  shopifyProductId   String
+  shopifyVariantGid  String
+  sku                String?
+  priceMinor         BigInt
+  currency           CurrencyCode @default(USD)
+  inventoryQuantity  Int?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  product ShopifyProduct @relation(fields: [shopifyProductId], references: [id], onDelete: Cascade)
+
+  @@index([shopifyProductId])
+  @@map("shopify_variants")
+}
+
+model ProductMapping {
+  id                 String                @id @default(cuid())
+  shopId             String
+  supplierCode       SupplierCode
+  supplierProductId  String
+  shopifyProductId   String                @unique
+  status             ProductMappingStatus  @default(pending_import)
+  lastSyncedAt       DateTime?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  shop          Shop           @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  shopifyProduct ShopifyProduct @relation(fields: [shopifyProductId], references: [id])
+
+  @@unique([shopId, supplierCode, supplierProductId])
+  @@index([shopId])
+  @@map("product_mappings")
+}
+
+// ============================================================================
+// Imports (Phase 3)
+// ============================================================================
+
+model ImportJob {
+  id                  String          @id @default(cuid())
+  shopId              String
+  supplierCode        SupplierCode
+  supplierProductId   String
+  pricingRuleId       String
+  initialStatus       ShopifyProductStatus @default(DRAFT)
+  status              ImportJobStatus @default(queued)
+  payload             Json
+  retryCount          Int             @default(0)
+  maxRetries          Int             @default(3)
+  errorMessage        String?
+  productMappingId    String?
+  shopifyProductId    String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, status])
+  @@index([shopId, createdAt])
+  @@map("import_jobs")
+}
+
+// ============================================================================
+// Pricing
+// ============================================================================
+
+model PricingRule {
+  id                String              @id @default(cuid())
+  shopId            String
+  name              String
+  markupMultiplier  Float
+  floorMinor        BigInt?
+  currency          CurrencyCode        @default(USD)
+  rounding          PricingRoundingMode @default(none)
+  isDefault         Boolean             @default(false)
+  version           Int                 @default(0)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId])
+  @@map("pricing_rules")
+}
+
+// ============================================================================
+// Publishing (Phase 4)
+// ============================================================================
+
+model PublishTarget {
+  id        String         @id @default(cuid())
+  shopId    String
+  channel   PublishChannel
+  pageId    String?
+  igUserId  String?
+  isDefault Boolean        @default(false)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, channel])
+  @@map("publish_targets")
+}
+
+model PublishJob {
+  id              String         @id @default(cuid())
+  shopId          String
+  channel         PublishChannel
+  status          PublishStatus  @default(queued)
+  payload         Json
+  retryCount      Int            @default(0)
+  maxRetries      Int            @default(3)
+  errorMessage    String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  shop     Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  attempts PublishAttempt[]
+  results  PublishResult[]
+
+  @@index([shopId, status])
+  @@map("publish_jobs")
+}
+
+model PublishAttempt {
+  id              String                @id @default(cuid())
+  publishJobId    String
+  attemptNumber   Int
+  status          PublishAttemptStatus  @default(started)
+  request         Json?
+  response        Json?
+  errorCode       String?
+  errorMessage    String?
+  startedAt       DateTime              @default(now())
+  finishedAt      DateTime?
+
+  job PublishJob @relation(fields: [publishJobId], references: [id], onDelete: Cascade)
+
+  @@unique([publishJobId, attemptNumber])
+  @@index([publishJobId])
+  @@map("publish_attempts")
+}
+
+model PublishResult {
+  id                  String         @id @default(cuid())
+  publishJobId        String
+  shopId              String
+  channel             PublishChannel
+  status              PublishStatus
+  externalPostId      String?
+  externalCreationId  String?
+  // Instagram container state (e.g. FINISHED / IN_PROGRESS / ERROR / EXPIRED / PUBLISHED).
+  containerStatus     String?
+  errorCode           String?
+  errorMessage        String?
+  rawResponse         Json?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  job PublishJob @relation(fields: [publishJobId], references: [id], onDelete: Cascade)
+
+  @@index([publishJobId])
+  @@index([shopId, channel])
+  @@map("publish_results")
+}
+
+// ============================================================================
+// Ads (Phase 5)
+// ============================================================================
+
+model AdTemplate {
+  id                String       @id @default(cuid())
+  shopId            String
+  name              String
+  description       String       @db.Text
+  objective         String
+  targetCountry     String       @default("US")
+  dailyBudgetMinor  BigInt
+  currency          CurrencyCode @default(USD)
+  defaultStatus     String       @default("PAUSED")
+  placements        Json
+  targeting         Json
+  creativeRules     Json
+  isActive          Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  shop Shop    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  jobs AdJob[]
+
+  @@index([shopId])
+  @@map("ad_templates")
+}
+
+model AdCreativeDraft {
+  id                String   @id @default(cuid())
+  shopId            String
+  productMappingId  String
+  title             String
+  primaryText       String   @db.Text
+  headline          String
+  description       String   @db.Text
+  imageUrl          String
+  destinationUrl    String
+  callToAction      String
+  rawPayload        Json
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([shopId])
+  @@map("ad_creative_drafts")
+}
+
+model AdJob {
+  id                String       @id @default(cuid())
+  shopId            String
+  productMappingId  String
+  adTemplateId      String
+  status            AdJobStatus  @default(queued)
+  payload           Json
+  retryCount        Int          @default(0)
+  maxRetries        Int          @default(3)
+  errorMessage      String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  shop      Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  template  AdTemplate  @relation(fields: [adTemplateId], references: [id])
+  attempts  AdAttempt[]
+  results   AdResult[]
+
+  @@index([shopId, status])
+  @@map("ad_jobs")
+}
+
+model AdAttempt {
+  id              String          @id @default(cuid())
+  adJobId         String
+  attemptNumber   Int
+  status          AdAttemptStatus @default(started)
+  request         Json?
+  response        Json?
+  errorCode       String?
+  errorMessage    String?
+  startedAt       DateTime        @default(now())
+  finishedAt      DateTime?
+
+  job AdJob @relation(fields: [adJobId], references: [id], onDelete: Cascade)
+
+  @@unique([adJobId, attemptNumber])
+  @@map("ad_attempts")
+}
+
+model AdResult {
+  id              String          @id @default(cuid())
+  adJobId         String
+  shopId          String
+  campaignId      String?
+  adSetId         String?
+  adCreativeId    String?
+  adId            String?
+  status          AdResultStatus
+  errorCode       String?
+  errorMessage    String?
+  rawResponse     Json?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  job AdJob @relation(fields: [adJobId], references: [id], onDelete: Cascade)
+
+  @@index([adJobId])
+  @@index([shopId])
+  @@map("ad_results")
+}
+
+// ============================================================================
+// Operations
+// ============================================================================
+
+model InventoryAlert {
+  id                String                 @id @default(cuid())
+  shopId            String
+  supplierCode      SupplierCode
+  supplierProductId String
+  productMappingId  String?
+  alertType         InventoryAlertType
+  severity          InventoryAlertSeverity
+  message           String
+  resolvedAt        DateTime?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, resolvedAt])
+  @@map("inventory_alerts")
+}
+
+model SupplierOrder {
+  id                 String   @id @default(cuid())
+  shopId             String
+  shopifyOrderId     String
+  supplierCode       SupplierCode
+  supplierOrderId    String?
+  totalChargedMinor  BigInt?
+  currency           CurrencyCode?
+  acceptedAt         DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  tracking SupplierTracking[]
+
+  @@index([shopId])
+  @@map("supplier_orders")
+}
+
+model SupplierTracking {
+  id              String   @id @default(cuid())
+  supplierOrderId String
+  carrier         String?
+  trackingNumber  String?
+  trackingUrl     String?
+  shippedAt       DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order SupplierOrder @relation(fields: [supplierOrderId], references: [id], onDelete: Cascade)
+
+  @@map("supplier_tracking")
+}
+
+// ============================================================================
+// Approvals + audit + jobs/events + ops surface
+// ============================================================================
+
+model ApprovalRequest {
+  id                  String              @id @default(cuid())
+  shopId              String
+  entityType          ApprovalEntityType
+  entityId            String
+  status              ApprovalStatus      @default(pending)
+  requestedByUserId   String
+  approvedByUserId    String?
+  rejectedByUserId    String?
+  reason              String?
+  createdAt           DateTime            @default(now())
+  decidedAt           DateTime?
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, status])
+  @@map("approval_requests")
+}
+
+model AuditLog {
+  id          String          @id @default(cuid())
+  shopId      String
+  actorKind   AuditActorKind
+  actorId     String
+  actorLabel  String?
+  action      String
+  entityType  AuditEntityType
+  entityId    String
+  details     Json?
+  createdAt   DateTime        @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// JobEvent uses application-level integrity for jobId (no FK) so a single
+// event row can describe import/publish/ad jobs without polymorphic FKs.
+model JobEvent {
+  id            String    @id @default(cuid())
+  jobType       String    // e.g. Jobs.ShopifyProductImport
+  jobId         String
+  shopId        String
+  eventName     String
+  eventPayload  Json?
+  createdAt     DateTime  @default(now())
+
+  @@index([jobType, jobId])
+  @@index([shopId, createdAt])
+  @@map("job_events")
+}
+
+model EnvironmentCheck {
+  id          String          @id @default(cuid())
+  shopId      String
+  environment EnvironmentName
+  provider    HealthProvider
+  status      HealthStatus
+  summary     String
+  details     Json?
+  checkedAt   DateTime        @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, environment])
+  @@map("environment_checks")
+}
+
+model ConnectionHealthSnapshot {
+  id        String         @id @default(cuid())
+  shopId    String
+  provider  HealthProvider
+  status    HealthStatus
+  summary   String
+  details   Json?
+  checkedAt DateTime       @default(now())
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, provider])
+  @@map("connection_health_snapshots")
+}
+
+model FeatureFlagOverride {
+  id        String   @id @default(cuid())
+  shopId    String
+  flagName  String
+  enabled   Boolean
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([shopId, flagName])
+  @@map("feature_flag_overrides")
+}
+
+model DeadLetterJob {
+  id              String           @id @default(cuid())
+  shopId          String?
+  originalJob     String
+  payload         Json
+  errorMessage    String
+  status          DeadLetterStatus @default(open)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  shop Shop? @relation(fields: [shopId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, status])
+  @@index([status, createdAt])
+  @@map("dead_letter_jobs")
+}
